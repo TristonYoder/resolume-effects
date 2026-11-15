@@ -24,6 +24,33 @@ Quit Resolume, run the installer, tick the components you want, then restart Res
 
 The portable zip has the same files, with an `INSTALL.txt` for manual installs.
 
+### macOS with Nix
+
+One-off install (builds from source, then copies into Resolume's Extra Effects folders):
+
+```bash
+nix run github:TristonYoder/resolume-effects
+```
+
+Options: `--app "Resolume Avenue"` (repeatable), `--no-extras`, `--uninstall`, `--help`
+(pass them after `--`, e.g. `nix run github:TristonYoder/resolume-effects -- --uninstall`).
+
+Declaratively, add the flake as an input (`resolume-effects.url = "github:TristonYoder/resolume-effects";`), then:
+
+```nix
+# home-manager
+imports = [ inputs.resolume-effects.homeManagerModules.default ];
+programs.resolume-effects.enable = true;
+
+# or nix-darwin without home-manager (installs for system.primaryUser)
+imports = [ inputs.resolume-effects.darwinModules.default ];
+programs.resolume-effects.enable = true;
+```
+
+Both reinstall on every switch. Optional settings: `apps = [ "Resolume Arena" ];` and `extras = false;`.
+Plugins are copied rather than symlinked, since Resolume needs real bundles; Nix builds them for
+your Mac's architecture and ad-hoc signs them.
+
 ## Build from source
 
 Requirements: CMake 3.20+, and Xcode command-line tools (macOS) or Visual Studio 2022 (Windows).

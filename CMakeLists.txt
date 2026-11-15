@@ -17,9 +17,9 @@ if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
-set(FFGL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/ffgl")
+set(FFGL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/ffgl" CACHE PATH "FFGL SDK checkout (defaults to the submodule)")
 if(NOT EXISTS "${FFGL_DIR}/source/lib/FFGLSDK.cpp")
-    message(FATAL_ERROR "FFGL SDK missing. Run: git submodule update --init")
+    message(FATAL_ERROR "FFGL SDK missing at ${FFGL_DIR}. Run: git submodule update --init")
 endif()
 
 # Builds one FFGL plugin: a .bundle on macOS, a .dll on Windows.
@@ -58,7 +58,8 @@ endfunction()
 add_subdirectory(plugins/LyricFlip)
 
 # Offscreen render tests (macOS only: they need a CGL context). Run with: ctest --test-dir build -C Release
-if(APPLE)
+option(RFX_BUILD_TESTS "Build the offscreen render tests" ON)
+if(APPLE AND RFX_BUILD_TESTS)
     enable_testing()
     add_executable(lyricflip_render_test tests/lyricflip_render_test.cpp)
     target_compile_definitions(lyricflip_render_test PRIVATE GL_SILENCE_DEPRECATION)

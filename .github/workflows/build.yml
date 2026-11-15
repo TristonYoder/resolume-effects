@@ -141,6 +141,17 @@ jobs:
             dist/*.exe
             dist/*.zip
 
+  nix:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@v16
+      - name: Flake check + build
+        run: |
+          nix flake check -L
+          nix build .#default .#installer -L
+          ls -R result/
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [macos, windows]
