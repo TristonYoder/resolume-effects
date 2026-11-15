@@ -1,0 +1,17 @@
+Resolume Effects {{VERSION}} - manual install (Windows 64-bit)
+==============================================================
+Easiest: use Resolume-Effects-{{VERSION}}-Windows-Setup.exe instead of this zip.
+
+Manual install:
+1. Quit Resolume.
+2. Copy everything in "Extra Effects" into:
+     Documents\Resolume Arena\Extra Effects
+   (and/or Documents\Resolume Avenue\Extra Effects)
+3. Start Resolume. Blend modes appear in the layer/clip Blend Mode list, effects in the Effects panel.
+
+If Windows blocked a download: right-click the .dll > Properties > tick "Unblock" > OK.
+
+Other folders (e.g. "ProPresenter") hold companion files; see the README inside each.
+
+License: AGPL-3.0 (LICENSE.txt). Third-party notices: THIRD_PARTY_NOTICES.md.
+Source and docs: https://github.com/TristonYoder/resolume-effects

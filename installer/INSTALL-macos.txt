@@ -1,0 +1,18 @@
+Resolume Effects {{VERSION}} - manual install (macOS)
+=====================================================
+Easiest: use Resolume-Effects-{{VERSION}}-macOS.pkg instead of this zip.
+
+Manual install:
+1. Quit Resolume.
+2. Copy everything in "Extra Effects" into:
+     ~/Documents/Resolume Arena/Extra Effects
+   (and/or ~/Documents/Resolume Avenue/Extra Effects)
+3. Start Resolume. Blend modes appear in the layer/clip Blend Mode list, effects in the Effects panel.
+
+If Resolume doesn't list a plugin, macOS may have quarantined it. Run in Terminal, then restart Resolume:
+     xattr -dr com.apple.quarantine ~/Documents/Resolume\ Arena/Extra\ Effects
+
+Other folders (e.g. "ProPresenter") hold companion files; see the README inside each.
+
+License: AGPL-3.0 (LICENSE.txt). Third-party notices: THIRD_PARTY_NOTICES.md.
+Source and docs: https://github.com/TristonYoder/resolume-effects

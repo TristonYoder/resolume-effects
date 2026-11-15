@@ -1,0 +1,8 @@
+build/
+install/
+dist/
+.DS_Store
+Icon?
+._*
+*.p12
+*.p8

@@ -1,0 +1,7 @@
+{
+  "id": "lyricflip",
+  "name": "Lyric Flip",
+  "kind": "ffgl",
+  "category": "Blend modes",
+  "description": "Blend mode: frosted, mirrored window behind a lyric NDI's box, with the lyric dropped into the box."
+}
