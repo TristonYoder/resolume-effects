@@ -1,10 +1,15 @@
 {
   "id": "propresenter-lyricflip-theme",
-  "name": "ProPresenter lyric theme for Lyric Flip",
+  "name": "ProPresenter theme: Dynamic Lyric",
   "kind": "files",
   "category": "ProPresenter",
   "description": "ProPresenter theme that sends the lyric line + box layout Lyric Flip expects. Import it in ProPresenter after installing.",
-  "files": ["*.proTheme", "*.proBundle", "*.pro", "README.md"],
-  "require": ["*.proTheme", "*.proBundle", "*.pro"],
+  "files": [
+    "*.protheme",
+    "README.md"
+  ],
+  "require": [
+    "*.protheme"
+  ],
   "destination": "ProPresenter"
 }

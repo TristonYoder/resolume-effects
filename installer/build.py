@@ -56,9 +56,9 @@ def discover(platform, install_dir):
             meta["docs"] = [readme] if readme.exists() else []
         elif meta["kind"] == "files":
             files = [p for p in sorted(manifest.parent.iterdir())
-                     if p.name not in ("component.json", "Icon\r", ".DS_Store") and any(fnmatch.fnmatch(p.name, pat) for pat in meta.get("files", ["*"]))]
+                     if p.name not in ("component.json", "Icon\r", ".DS_Store") and any(fnmatch.fnmatch(p.name.lower(), pat.lower()) for pat in meta.get("files", ["*"]))]
             required = meta.get("require", [])
-            if required and not any(fnmatch.fnmatch(p.name, pat) for p in files for pat in required):
+            if required and not any(fnmatch.fnmatch(p.name.lower(), pat.lower()) for p in files for pat in required):
                 log("skip %s: none of %s present in %s" % (meta["id"], required, manifest.parent.relative_to(ROOT)))
                 continue
             meta["payload"] = files

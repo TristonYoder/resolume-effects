@@ -5,7 +5,7 @@ Open-source FFGL plugins for [Resolume](https://resolume.com) Arena and Avenue, 
 | Plugin | Type | What it does |
 |---|---|---|
 | [Lyric Flip](plugins/LyricFlip/README.md) | Blend mode | Uses a lyric NDI's box as a frosted, mirrored window onto the content behind it, and drops the lyric line into the box. |
-| [Lyric Flip theme](extras/propresenter/LyricFlipTheme/README.md) | ProPresenter theme | The lyric layout Lyric Flip expects. *(coming soon)* |
+| [Lyric Flip theme](extras/propresenter/LyricFlipTheme/README.md) | ProPresenter theme | "Dynamic Lyric" theme with the lyric line + box layout Lyric Flip expects. |
 
 ## Install
 
@@ -94,8 +94,8 @@ Create `extras/<group>/<Name>/` with the files and a `component.json`:
 
 ```json
 { "id": "my-theme", "name": "My ProPresenter theme", "kind": "files", "category": "ProPresenter",
-  "description": "Shown in the installer.", "files": ["*.proTheme", "README.md"],
-  "require": ["*.proTheme"], "destination": "ProPresenter" }
+  "description": "Shown in the installer.", "files": ["*.protheme", "README.md"],
+  "require": ["*.protheme"], "destination": "ProPresenter" }
 ```
 
 They install to `Documents/7 & Co Resolume Effects/<destination>/<Name>`. `require` makes the build

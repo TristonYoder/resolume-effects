@@ -6,7 +6,7 @@ background, a lyric line on top, a solid box below).
 ## Import
 
 1. In ProPresenter, open **Themes** and choose **Import** (or double-click the theme file).
-2. Pick the theme file from this folder.
+2. Pick `Dynamic Lyric.protheme` from this folder.
 3. Assign the theme's lyric slide to the Look/screen that feeds your lyric NDI output.
 
 Installed to `Documents/7 & Co Resolume Effects/ProPresenter`.
