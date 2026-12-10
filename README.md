@@ -4,7 +4,7 @@ Open-source FFGL plugins for [Resolume](https://resolume.com) Arena and Avenue, 
 
 | Plugin | Type | What it does |
 |---|---|---|
-| [Lyric Flip](plugins/LyricFlip/README.md) | Blend mode | Uses a lyric NDI's box as a frosted, mirrored window onto the content behind it, and drops the lyric line into the box. |
+| [Lyric Flip](plugins/LyricFlip/README.md) | Blend mode | Splits a lyric source in half (lyric on top, key below): the key becomes a frosted, mirrored window and the lyric drops into it. |
 | [Lyric Flip theme](extras/propresenter/LyricFlipTheme/README.md) | ProPresenter theme | "Dynamic Lyric" theme with the lyric line + box layout Lyric Flip expects. |
 
 ## Install
@@ -72,13 +72,13 @@ Everything is automated in [`.github/workflows/build.yml`](.github/workflows/bui
 
 - **Every push / pull request:** builds every component for macOS (universal) and Windows (x64), runs
   the render tests, builds both installers and the portable zips, and uploads them as workflow artifacts.
-- **Push a tag** (`git tag v1.0.0 && git push origin v1.0.0`): the same, plus signing and notarization
+- **Push a tag** (`git tag v2.0.0 && git push origin v2.0.0`): the same, plus signing and notarization
   (when the secrets below are set), then a GitHub Release with everything attached.
 
 Installers are built by [`installer/build.py`](installer/build.py). Run it locally after `cmake --install`:
 
 ```bash
-python3 installer/build.py --platform macos --install-dir install --version 1.0.0   # -> dist/*.pkg, dist/*.zip
+python3 installer/build.py --platform macos --install-dir install --version 2.0.0   # -> dist/*.pkg, dist/*.zip
 ```
 
 ### macOS signing secrets (optional, recommended)

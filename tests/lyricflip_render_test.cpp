@@ -8,6 +8,7 @@
 #include <OpenGL/OpenGL.h>
 #include <OpenGL/gl3.h>
 #include <dlfcn.h>
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -23,7 +24,7 @@ struct SetParam { uint32_t idx; FFMixed val; };
 
 enum : uint32_t { FF_INITIALISE_V2 = 34, FF_GET_NUM_PARAMETERS = 4, FF_GET_PARAMETER_NAME = 5, FF_SET_PARAMETER = 8,
 	FF_PROCESS_OPENGL = 17, FF_INSTANTIATE_GL = 18, FF_DEINSTANTIATE_GL = 19 };
-enum { P_OPACITY, P_SPLIT, P_LYRIC_OFFSET, P_DARKEN, P_BLUR, P_FLIP_H, P_FLIP_V, P_SHOW_LYRIC };
+enum { P_OPACITY, P_SOURCE_HEIGHT, P_POSITION_Y, P_LYRIC_NUDGE, P_DARKEN, P_BLUR, P_FLIP_H, P_FLIP_V, P_SHOW_LYRIC };
 
 static const int W = 192, H = 108;
 static int failures = 0;
@@ -71,10 +72,11 @@ int main( int argc, char** argv )
 			uint8_t* p = &dest[ ( y * W + x ) * 4 ];
 			p[ 0 ] = x < W / 2 ? 255 : 0; p[ 1 ] = x < W / 2 ? 0 : 255; p[ 2 ] = 0; p[ 3 ] = 255;
 		}
-	// NDI: a white lyric line (rows 4-9 from top) and a white box (rows 27-38), transparent elsewhere.
+	// Source: a white lyric line in the top half (rows 4-9 from top) and a white key box in the bottom half
+	// (rows 56-89), transparent elsewhere. H/2 = 54, so the lyric drops to rows 58-63.
 	auto white = [ & ]( int rowTop, int x ) { uint8_t* p = &src[ ( ( H - 1 - rowTop ) * W + x ) * 4 ]; p[ 0 ] = p[ 1 ] = p[ 2 ] = p[ 3 ] = 255; };
 	for( int r = 4; r < 10; ++r ) for( int x = 60; x < 130; ++x ) white( r, x );
-	for( int r = 27; r < 39; ++r ) for( int x = 10; x < 182; ++x ) white( r, x );
+	for( int r = 56; r < 90; ++r ) for( int x = 10; x < 182; ++x ) white( r, x );
 
 	GLuint tDest = makeTex( &dest ), tSrc = makeTex( &src ), tOut = makeTex( nullptr ), fbo;
 	glGenFramebuffers( 1, &fbo );
@@ -104,35 +106,83 @@ int main( int argc, char** argv )
 		if( !ok ) ++failures;
 	};
 
-	setf( P_SPLIT, 18.f );
-	setf( P_LYRIC_OFFSET, 27.f );  // lyric rows 4-9 -> 31-36, inside the box
 	setf( P_DARKEN, 0.25f );
+	// The checks below use source-row geometry, so cancel the automatic centring (half of the key band).
+	setf( P_POSITION_Y, -27.f );  // full frame: key band is 54 px
 
 	for( float blurPx : { 0.f, 20.f } )
 	{
 		printf( "-- blur %.0f px\n", blurPx );
 		setf( P_BLUR, blurPx );
 		auto o = render();
-		expect( o, "outside key passes through (red)", 60, 20, 255, 0, 0 );
-		expect( o, "outside key passes through (green)", 60, 170, 0, 255, 0 );
+		expect( o, "top half passes through (red)", 30, 20, 255, 0, 0 );
+		expect( o, "top half passes through (green)", 30, 170, 0, 255, 0 );
 		expect( o, "original lyric spot is untouched", 6, 70, 255, 0, 0 );
-		expect( o, "box left shows flipped, darkened", 28, 20, 0, 191, 0 );
-		expect( o, "box right shows flipped, darkened", 28, 170, 191, 0, 0 );
-		expect( o, "lyric moved into box", 33, 90, 255, 255, 255 );
-		expect( o, "box beside lyric still flipped", 33, 30, 0, 191, 0 );
-		expect( o, "below box passes through", 45, 20, 255, 0, 0 );
+		expect( o, "box left shows flipped, darkened", 57, 20, 0, 191, 0 );
+		expect( o, "box right shows flipped, darkened", 75, 170, 191, 0, 0 );
+		expect( o, "lyric dropped by half height", 60, 90, 255, 255, 255 );
+		expect( o, "box beside lyric still flipped", 60, 30, 0, 191, 0 );
+		expect( o, "below box passes through", 100, 20, 255, 0, 0 );
 	}
+
+	printf( "-- lyric nudge +10 px\n" );
+	setf( P_BLUR, 0.f ); setf( P_LYRIC_NUDGE, 10.f );  // lyric rows 4-9 -> 68-73
+	{
+		auto n = render();
+		expect( n, "nudged lyric lands lower", 70, 90, 255, 255, 255 );
+		expect( n, "old lyric spot now flipped", 60, 90, 0, 191, 0 );
+	}
+	setf( P_LYRIC_NUDGE, 0.f );
 
 	printf( "-- lyric off, flip off\n" );
 	setf( P_BLUR, 0.f ); setf( P_SHOW_LYRIC, 0.f ); setf( P_FLIP_H, 0.f );
 	auto o = render();
-	expect( o, "lyric hidden", 33, 90, 191, 0, 0 );
-	expect( o, "no flip: box left darkened red", 28, 20, 191, 0, 0 );
+	expect( o, "lyric hidden", 60, 90, 191, 0, 0 );
+	expect( o, "no flip: box left darkened red", 57, 20, 191, 0, 0 );
+
+	printf( "-- short source strip (Source Height 40) centred in the frame\n" );
+	// Strip occupies rows 34-73 (mid 54, half 20): lyric rows 36-39, key box rows 56-69.
+	std::fill( src.begin(), src.end(), 0 );
+	for( int r = 36; r < 40; ++r ) for( int x = 60; x < 130; ++x ) white( r, x );
+	for( int r = 56; r < 70; ++r ) for( int x = 10; x < 182; ++x ) white( r, x );
+	glDeleteTextures( 1, &tSrc );
+	tSrc = makeTex( &src );
+	setf( P_SHOW_LYRIC, 1.f ); setf( P_SOURCE_HEIGHT, 40.f );
+
+	printf( "-- Position Y 0: key band centred on the frame\n" );
+	setf( P_POSITION_Y, 0.f );  // band 54-73 -> 44-63 (centred on row 54); box 56-69 -> 46-59
+	o = render();
+	expect( o, "centred: lyric in band", 47, 90, 255, 255, 255 );
+	expect( o, "centred: key at frame centre", 54, 20, 191, 0, 0 );
+	expect( o, "centred: below band passes", 66, 20, 255, 0, 0 );
+
+	setf( P_POSITION_Y, -10.f );  // cancel centring (band 20 px) for the source-row checks
+	o = render();
+	expect( o, "strip: lyric dropped by 20 px", 57, 90, 255, 255, 255 );
+	expect( o, "strip: key beside lyric darkened", 57, 20, 191, 0, 0 );
+	expect( o, "strip: original lyric spot untouched", 37, 90, 255, 0, 0 );
+	expect( o, "strip: below key passes through", 80, 20, 255, 0, 0 );
+	printf( "-- Position Y +10 px (up)\n" );
+	setf( P_POSITION_Y, 0.f );  // +10 from the cancelled baseline; key rows 56-69 -> 46-59, lyric 56-59 -> 46-49
+	o = render();
+	expect( o, "moved: lyric 10 px higher", 47, 90, 255, 255, 255 );
+	expect( o, "moved: key 10 px higher", 50, 20, 191, 0, 0 );
+	expect( o, "moved: old key bottom now passes", 65, 20, 255, 0, 0 );
+	setf( P_POSITION_Y, -20.f );  // -10 from baseline; key -> rows 66-79, lyric -> 66-69
+	o = render();
+	expect( o, "moved down: lyric 10 px lower", 67, 90, 255, 255, 255 );
+	expect( o, "moved down: key reaches row 78", 78, 20, 191, 0, 0 );
+	expect( o, "moved down: old key top passes", 57, 20, 255, 0, 0 );
+	setf( P_POSITION_Y, -27.f );
+
+	setf( P_SOURCE_HEIGHT, 0.f );  // full frame: drop would be 54 px, out of the key
+	o = render();
+	expect( o, "full-frame mode: no lyric at strip spot", 57, 90, 191, 0, 0 );
 
 	printf( "-- opacity 0\n" );
 	setf( P_OPACITY, 0.f );
 	o = render();
-	expect( o, "opacity 0 shows plain background", 28, 20, 255, 0, 0 );
+	expect( o, "opacity 0 shows plain background", 57, 20, 255, 0, 0 );
 
 	pm( FF_DEINSTANTIATE_GL, none, inst );
 	printf( failures ? "\n%d check(s) FAILED\n" : "\nall checks passed\n", failures );
