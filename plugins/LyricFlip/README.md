@@ -7,19 +7,22 @@ Everything outside the box passes through untouched.
 
 One layer replaces a Video Router + mask layer + lyric layer stack.
 
-## What your NDI source should look like
+## What your source should look like
 
-A transparent frame (NDI with alpha) containing:
+Any size of transparent frame (NDI with alpha) split exactly in half:
 
-- a **lyric line** near the top, and
-- a **solid box** (any color, opaque) lower down.
+- the **top 50%** is the lyric, and
+- the **bottom 50%** is the key: a solid shape (any color, opaque) where the window should be.
+
+The top half is dropped by half the source height, so a lyric drawn at a given spot in the top half
+lands on the same spot in the box.
 
 ```
  ┌──────────────────────────────┐
- │   Amazing grace how sweet    │  ← lyric line (above Split)
- │ ─ ─ ─ ─ ─ Split ─ ─ ─ ─ ─ ─  │
+ │   Amazing grace how sweet    │  ← top half: lyric
+ ├──────────── 50% ─────────────┤
  │ ┌──────────────────────────┐ │
- │ │                          │ │  ← box: becomes the frosted window
+ │ │                          │ │  ← bottom half: key, becomes the frosted window
  │ └──────────────────────────┘ │
  └──────────────────────────────┘
 ```
@@ -31,14 +34,15 @@ A transparent frame (NDI with alpha) containing:
    A blend mode only sees what's below it *inside its own group*, so inside a group it won't see
    your main content.
 3. Set that layer's (or clip's) **Blend Mode** to **Lyric Flip**.
-4. Tune **Split** and **Lyric Offset** (below) for your graphic.
+4. If the source is shorter than the layer (see **Source Height** below), set Source Height.
 
 ## Controls
 
 | Control | Default | What it does |
 |---|---|---|
-| Split | 180 | Pixels from the top of the NDI frame where the box area starts. The lyric line must be above it, the box below. |
-| Lyric Offset | 271 | How far down (px) the lyric line is moved. Set it to roughly *box center − lyric center*. |
+| Source Height | 0 | Height (px) of the source as it sits in the layer's frame. 0 = the source fills the frame. Set it when a short strip is fitted into a taller layer, e.g. a 2592×246 source in a 2592×1536 layer → 246. The strip is assumed to be centred vertically. |
+| Position Y | 0 | 0 = the key window (with the lyric in it) is centred on the frame. Moves the whole effect up (+) or down (−), in px of the layer's frame. Use this instead of moving the clip: the blend can't see the clip's Transform, so keep the clip centred. |
+| Lyric Nudge | 0 | Extra px to move the lyric down (negative = up) on top of the automatic half-height drop. |
 | Darken | 0.25 | How much darker the window is (0 = none, 1 = black). |
 | Blur | 40 | Blur radius in pixels. 0 = sharp. |
 | Flip Horizontal | on | Mirror left↔right. |
@@ -47,11 +51,8 @@ A transparent frame (NDI with alpha) containing:
 
 The layer's opacity fades the whole effect.
 
-### Finding Split and Lyric Offset
+### Finding Source Height
 
-Open your NDI source in Resolume's preview, or a screenshot of it at full resolution, and note
-(in pixels from the top):
-
-- where the lyric line's bottom edge is (**A**),
-- where the box's top edge is (**B**). Set **Split** anywhere between A and B.
-- **Lyric Offset** = (box top + box bottom) / 2 − (lyric top + lyric bottom) / 2.
+Resolume hands the blend mode the layer's frame, not the raw source. If the layer and source have the
+same aspect ratio, leave Source Height at 0. Otherwise use the source's height after Resolume fits it:
+source height × (layer width ÷ source width) for a width fit, times the clip's Scale if you changed it.

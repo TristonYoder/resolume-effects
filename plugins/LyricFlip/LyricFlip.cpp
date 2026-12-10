@@ -10,14 +10,24 @@
 // Affero General Public License for more details. You should have received a copy of the GNU Affero
 // General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
 //
-// Put it on a layer that plays a lyric NDI source. The NDI frame is expected to hold:
-//   * a lyric line near the top (above "Split"), and
-//   * a solid box lower down (below "Split").
-// The box's alpha is used as a key: inside it, the content underneath the layer is shown mirrored,
-// darkened and blurred. The lyric line is moved down by "Lyric Offset" and drawn on top of that.
-// Outside the box the content underneath passes through untouched.
+// Put it on a layer that plays a lyric source (NDI, etc.). Whatever the source, it is split in half:
+//   * the top 50% holds the lyric, and
+//   * the bottom 50% holds the background key (any opaque shape).
+// The key's alpha marks a window: inside it, the content underneath the layer is shown mirrored,
+// darkened and blurred. The top half is moved down by half the source height (plus "Lyric Nudge"), so it
+// lands on the same spot in the bottom half, and is drawn on top of the window. The top half itself is
+// never drawn in place; outside the key the content underneath passes through untouched.
 //
-// Pixel values (Split, Lyric Offset, Blur) are measured on the NDI frame, top-down, in its own pixels.
+// The blend sees the layer's frame, not the raw source. When the source is shorter than that frame (e.g. a
+// 2592x246 strip fitted into a 2592x1536 layer), set "Source Height" to the strip's height as it appears
+// in the frame. The strip is assumed to be centred vertically, so the split is always the frame's midline.
+// 0 means the source fills the frame.
+//
+// The result (key window with the lyric in it) is centred on the frame at "Position Y" 0; Position Y
+// moves it up (+) or down (-). Leave the clip
+// itself centred: the blend can't see the clip's Transform, so moving the clip would not move the split.
+//
+// Pixel values (Source Height, Position Y, Lyric Nudge, Blur) are measured on the layer's frame.
 
 #include <FFGLSDK.h>
 #include <memory>
@@ -52,7 +62,7 @@ private:
 	FFGLScreenQuad lfQuad;
 
 	std::shared_ptr< Param > opacity;
-	std::shared_ptr< ParamRange > split, lyricOffset, darken, blur;
+	std::shared_ptr< ParamRange > sourceHeight, positionY, lyricNudge, darken, blur;
 	std::shared_ptr< ParamBool > flipH, flipV, showLyric;
 };
 
@@ -63,7 +73,7 @@ static CFFGLPluginInfo PluginInfo(
 	2, 1,              // FFGL API version
 	FFGL_PLUGIN_VERSION_MAJOR, FFGL_PLUGIN_VERSION_MINOR,
 	FF_MIXER,
-	"Uses a lyric NDI's box as a key: mirrors, darkens and blurs what's behind it, and drops the lyric line into the box.",
+	"Top half of the source is the lyric, bottom half the key: mirrors, darkens and blurs what's behind the key, and drops the lyric onto it.",
 	"Triston Yoder; 7 & Co. - AGPL-3.0" );
 
 static const char kVertexShader[] = R"(#version 410 core
@@ -86,8 +96,9 @@ uniform vec2 maxUVDest;
 uniform vec2 maxUVSrc;
 
 uniform float uOpacity;
-uniform float uSplit;
-uniform float uLyricOffset;
+uniform float uSourceHeight;
+uniform float uPositionY;
+uniform float uLyricNudge;
 uniform float uDarken;
 uniform float uBlur;
 uniform bool uFlipH;
@@ -112,9 +123,17 @@ void main()
 
 	vec4 background = dest( screenUV );
 
-	// Key: the NDI's alpha, only below the split line (the box).
-	float pxFromTop = ( 1.0 - screenUV.y ) * srcSize.y;
-	float key = pxFromTop >= uSplit ? src( screenUV ).a : 0.0;
+	// The source (centred in the frame) is split in half at the frame's midline: lyric on top, key below.
+	float srcH      = uSourceHeight >= 1.0 ? min( uSourceHeight, srcSize.y ) : srcSize.y;
+	float halfH     = 0.5 * srcH;
+	float mid       = 0.5 * srcSize.y;
+	// Row in the source (from the top) that lands on this pixel. The key band (source rows mid..mid+halfH) is
+	// shifted up by halfH/2 so it is centred on the frame at Position Y 0; Position Y moves it up (+).
+	float pxFromTop = ( 1.0 - screenUV.y ) * srcSize.y + 0.5 * halfH + uPositionY;
+
+	// Key: the source's alpha, bottom half of the source only.
+	vec2 keyUV = vec2( screenUV.x, 1.0 - pxFromTop / srcSize.y );
+	float key  = ( pxFromTop >= mid && pxFromTop < mid + halfH ) ? src( keyUV ).a : 0.0;
 
 	// Mirrored, blurred, darkened background.
 	vec2 fuv = screenUV;
@@ -148,11 +167,11 @@ void main()
 
 	vec4 result = mix( background, flipped, key );
 
-	// Lyric line, moved down into the box. Only take pixels from above the split.
+	// Top half (the lyric), moved down onto the bottom half. Only take pixels from the top half.
 	if( uShowLyric )
 	{
-		float lyricPx = pxFromTop - uLyricOffset;
-		if( lyricPx >= 0.0 && lyricPx < uSplit )
+		float lyricPx = pxFromTop - halfH - uLyricNudge;
+		if( lyricPx >= mid - halfH && lyricPx < mid )
 		{
 			vec2 luv   = vec2( screenUV.x, 1.0 - lyricPx / srcSize.y );
 			vec4 lyric = src( luv );  // premultiplied
@@ -171,8 +190,10 @@ LyricFlip::LyricFlip()
 
 	// Resolume drives the first mixer parameter ("Opacity") as the blend amount.
 	AddParam( opacity = Param::Create( "Opacity", 1.0f ) );
-	AddParam( split = ParamRange::Create( "Split", 180.0f, { 0.0f, 2160.0f } ) );
-	AddParam( lyricOffset = ParamRange::Create( "Lyric Offset", 271.0f, { -2160.0f, 2160.0f } ) );
+	AddParam( sourceHeight = ParamRange::Create( "Source Height", 0.0f, { 0.0f, 4320.0f } ) );
+	// Fine-tune on top of the automatic half-height drop. New name, so old "Lyric Offset" values don't carry over.
+	AddParam( positionY = ParamRange::Create( "Position Y", 0.0f, { -4320.0f, 4320.0f } ) );
+	AddParam( lyricNudge = ParamRange::Create( "Lyric Nudge", 0.0f, { -1080.0f, 1080.0f } ) );
 	AddParam( darken = ParamRange::Create( "Darken", 0.25f, { 0.0f, 1.0f } ) );
 	AddParam( blur = ParamRange::Create( "Blur", 40.0f, { 0.0f, 200.0f } ) );
 	AddParam( flipH = ParamBool::Create( "Flip Horizontal", true ) );
@@ -216,8 +237,9 @@ FFResult LyricFlip::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 
 	// Display names have spaces, so uniforms are set explicitly instead of via SendParams().
 	lfShader.Set( "uOpacity", opacity->GetValue() );
-	lfShader.Set( "uSplit", split->GetValue() );
-	lfShader.Set( "uLyricOffset", lyricOffset->GetValue() );
+	lfShader.Set( "uSourceHeight", sourceHeight->GetValue() );
+	lfShader.Set( "uPositionY", positionY->GetValue() );
+	lfShader.Set( "uLyricNudge", lyricNudge->GetValue() );
 	lfShader.Set( "uDarken", darken->GetValue() );
 	lfShader.Set( "uBlur", blur->GetValue() );
 	lfShader.Set( "uFlipH", flipH->GetValue() > 0.5f );

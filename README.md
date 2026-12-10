@@ -4,7 +4,7 @@ Open-source FFGL plugins for [Resolume](https://resolume.com) Arena and Avenue, 
 
 | Plugin | Type | What it does |
 |---|---|---|
-| [Lyric Flip](plugins/LyricFlip/README.md) | Blend mode | Uses a lyric NDI's box as a frosted, mirrored window onto the content behind it, and drops the lyric line into the box. |
+| [Lyric Flip](plugins/LyricFlip/README.md) | Blend mode | Splits a lyric source in half (lyric on top, key below): the key becomes a frosted, mirrored window and the lyric drops into it. |
 | [Lyric Flip theme](extras/propresenter/LyricFlipTheme/README.md) | ProPresenter theme | "Dynamic Lyric" theme with the lyric line + box layout Lyric Flip expects. |
 
 ## Install
