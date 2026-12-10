@@ -7,7 +7,7 @@ endif()
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
 
 # Release builds pass -DRFX_VERSION=<tag without the v>.
-set(RFX_VERSION "1.0.0" CACHE STRING "Version stamped into every plugin")
+set(RFX_VERSION "2.0.0" CACHE STRING "Version stamped into every plugin")
 project(resolume-effects VERSION ${RFX_VERSION} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)

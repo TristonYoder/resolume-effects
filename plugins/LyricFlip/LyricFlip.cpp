@@ -37,7 +37,7 @@ using namespace ffglex;
 using namespace ffglqs;
 
 #ifndef FFGL_PLUGIN_VERSION_MAJOR
-#	define FFGL_PLUGIN_VERSION_MAJOR 1
+#	define FFGL_PLUGIN_VERSION_MAJOR 2
 #	define FFGL_PLUGIN_VERSION_MINOR 0
 #endif
 

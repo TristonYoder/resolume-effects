@@ -72,13 +72,13 @@ Everything is automated in [`.github/workflows/build.yml`](.github/workflows/bui
 
 - **Every push / pull request:** builds every component for macOS (universal) and Windows (x64), runs
   the render tests, builds both installers and the portable zips, and uploads them as workflow artifacts.
-- **Push a tag** (`git tag v1.0.0 && git push origin v1.0.0`): the same, plus signing and notarization
+- **Push a tag** (`git tag v2.0.0 && git push origin v2.0.0`): the same, plus signing and notarization
   (when the secrets below are set), then a GitHub Release with everything attached.
 
 Installers are built by [`installer/build.py`](installer/build.py). Run it locally after `cmake --install`:
 
 ```bash
-python3 installer/build.py --platform macos --install-dir install --version 1.0.0   # -> dist/*.pkg, dist/*.zip
+python3 installer/build.py --platform macos --install-dir install --version 2.0.0   # -> dist/*.pkg, dist/*.zip
 ```
 
 ### macOS signing secrets (optional, recommended)

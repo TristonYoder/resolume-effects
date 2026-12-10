@@ -12,8 +12,8 @@ Outputs (in --out):
            resolume-effects-<ver>-windows.zip
 
 Usage:
-  installer/build.py --platform macos   --install-dir install --version 1.0.0 [--out dist]
-  installer/build.py --platform windows --install-dir install --version 1.0.0 [--out dist]
+  installer/build.py --platform macos   --install-dir install --version 2.0.0 [--out dist]
+  installer/build.py --platform windows --install-dir install --version 2.0.0 [--out dist]
 
 Copyright (C) 2026 Triston Yoder; 7 & Co. - AGPL-3.0-or-later
 """
