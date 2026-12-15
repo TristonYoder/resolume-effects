@@ -27,18 +27,30 @@
 // moves it up (+) or down (-). Leave the clip
 // itself centred: the blend can't see the clip's Transform, so moving the clip would not move the split.
 //
-// Pixel values (Source Height, Position Y, Lyric Nudge, Blur) are measured on the layer's frame.
+// Advanced Output slices: with "Use AO Slices" on, the single window (Position Y) is replaced by windows in the slices of the active
+// Advanced Output preset (read from disk, see AdvancedOutput.h). Eight slots ("AO 1".."AO 8") each pick slices
+// by name ("Match") and have their own "Size %" and "Pos Y %". "Merge Touching" joins a slot's touching slices
+// into one region; in each region the window is scaled ("AO Fit": 1:1 "Pixel Perfect", shrunk only if it doesn't
+// fit, or "Max Width", filling the region's width), sized, positioned and clipped to the region. "Source Width"
+// is the source's width in the frame (0 = the frame's width), so the fit knows how wide the lyric really is. The background is mirrored within
+// the region. At most kMaxSlices regions are drawn.
+//
+// Pixel values (Source Height, Position Y, Lyric Nudge, Blur) are measured on the layer's frame. Lyric Nudge is
+// in source px, so it scales with each slice.
 
 #include <FFGLSDK.h>
+#include <algorithm>
 #include <memory>
 #include <string>
+#include <vector>
+#include "AdvancedOutput.h"
 
 using namespace ffglex;
 using namespace ffglqs;
 
 #ifndef FFGL_PLUGIN_VERSION_MAJOR
 #	define FFGL_PLUGIN_VERSION_MAJOR 2
-#	define FFGL_PLUGIN_VERSION_MINOR 0
+#	define FFGL_PLUGIN_VERSION_MINOR 1
 #endif
 
 class LyricFlip : public Plugin
@@ -64,7 +76,20 @@ private:
 	std::shared_ptr< Param > opacity;
 	std::shared_ptr< ParamRange > sourceHeight, positionY, lyricNudge, darken, blur;
 	std::shared_ptr< ParamBool > flipH, flipV, showLyric;
+	std::shared_ptr< ParamBool > aoOn, aoMerge;
+	struct AoSlot
+	{
+		std::shared_ptr< ParamText > match;
+		std::shared_ptr< ParamRange > size, posY;
+	};
+	AoSlot aoSlots[ 8 ];
+	std::shared_ptr< ParamOption > aoFit;
+	std::shared_ptr< ParamRange > sourceWidth;
+
+	lyricflip::AdvancedOutputWatcher aoWatcher;
 };
+
+static const int kMaxSlices = 64;  // keep in step with MAX_SLICES in the shader
 
 static CFFGLPluginInfo PluginInfo(
 	PluginFactory< LyricFlip >,
@@ -73,7 +98,7 @@ static CFFGLPluginInfo PluginInfo(
 	2, 1,              // FFGL API version
 	FFGL_PLUGIN_VERSION_MAJOR, FFGL_PLUGIN_VERSION_MINOR,
 	FF_MIXER,
-	"Top half of the source is the lyric, bottom half the key: mirrors, darkens and blurs what's behind the key, and drops the lyric onto it.",
+	"Top half of the source is the lyric, bottom half the key: mirrors, darkens and blurs what's behind the key, and drops the lyric onto it. Can draw into Advanced Output slices.",
 	"Triston Yoder; 7 & Co. - AGPL-3.0" );
 
 static const char kVertexShader[] = R"(#version 410 core
@@ -97,7 +122,11 @@ uniform vec2 maxUVSrc;
 
 uniform float uOpacity;
 uniform float uSourceHeight;
-uniform float uPositionY;
+#define MAX_SLICES 64
+// Per slice, in source-frame px (y from the top):
+uniform int uSliceCount;
+uniform vec4 uSliceXf[ MAX_SLICES ];    // window centre x, centre y, scale, unused
+uniform vec4 uSliceClip[ MAX_SLICES ];  // region x0, y0, x1, y1: drawing is clipped to it and mirrored within it
 uniform float uLyricNudge;
 uniform float uDarken;
 uniform float uBlur;
@@ -124,58 +153,68 @@ void main()
 	vec4 background = dest( screenUV );
 
 	// The source (centred in the frame) is split in half at the frame's midline: lyric on top, key below.
-	float srcH      = uSourceHeight >= 1.0 ? min( uSourceHeight, srcSize.y ) : srcSize.y;
-	float halfH     = 0.5 * srcH;
-	float mid       = 0.5 * srcSize.y;
-	// Row in the source (from the top) that lands on this pixel. The key band (source rows mid..mid+halfH) is
-	// shifted up by halfH/2 so it is centred on the frame at Position Y 0; Position Y moves it up (+).
-	float pxFromTop = ( 1.0 - screenUV.y ) * srcSize.y + 0.5 * halfH + uPositionY;
+	float srcH  = uSourceHeight >= 1.0 ? min( uSourceHeight, srcSize.y ) : srcSize.y;
+	float halfH = 0.5 * srcH;
+	float mid   = 0.5 * srcSize.y;
+	vec2 screenPx = vec2( screenUV.x * srcSize.x, ( 1.0 - screenUV.y ) * srcSize.y );  // y from the top
 
-	// Key: the source's alpha, bottom half of the source only.
-	vec2 keyUV = vec2( screenUV.x, 1.0 - pxFromTop / srcSize.y );
-	float key  = ( pxFromTop >= mid && pxFromTop < mid + halfH ) ? src( keyUV ).a : 0.0;
-
-	// Mirrored, blurred, darkened background.
-	vec2 fuv = screenUV;
-	if( uFlipH ) fuv.x = 1.0 - fuv.x;
-	if( uFlipV ) fuv.y = 1.0 - fuv.y;
-
-	vec4 flipped;
-	if( uBlur < 0.5 )
+	// Slices in order, so later ones draw over earlier ones. For each, the source pixel that lands on this pixel:
+	// the window (key band, source rows mid..mid+halfH) is scaled by the slice's scale about its centre and
+	// centred on the slice's centre.
+	vec4 result = background;
+	for( int i = 0; i < uSliceCount; ++i )
 	{
-		flipped = dest( fuv );
-	}
-	else
-	{
-		// 9x9 gaussian, taps spread across the blur radius.
-		vec2 stepUV  = ( uBlur / 4.0 ) / destSize;
-		float sigma  = 2.0;
-		vec4 sum     = vec4( 0.0 );
-		float wsum   = 0.0;
-		for( int y = -4; y <= 4; ++y )
+		vec4 clip = uSliceClip[ i ];
+		if( screenPx.x < clip.x || screenPx.x >= clip.z || screenPx.y < clip.y || screenPx.y >= clip.w )
+			continue;
+		vec4 xf = uSliceXf[ i ];
+		vec2 p  = vec2( ( screenPx.x - xf.x ) / xf.z + 0.5 * srcSize.x, ( screenPx.y - xf.y ) / xf.z + mid + 0.5 * halfH );
+
+		float key = ( p.y >= mid && p.y < mid + halfH ) ? src( vec2( p.x / srcSize.x, 1.0 - p.y / srcSize.y ) ).a : 0.0;
+		if( key > 0.0 )
 		{
-			for( int x = -4; x <= 4; ++x )
+			// Mirrored (within the slice's region), blurred, darkened background.
+			vec2 fpx = screenPx;
+			if( uFlipH ) fpx.x = clip.x + clip.z - fpx.x;
+			if( uFlipV ) fpx.y = clip.y + clip.w - fpx.y;
+			vec2 fuv = vec2( fpx.x / srcSize.x, 1.0 - fpx.y / srcSize.y );
+
+			vec4 flipped;
+			if( uBlur < 0.5 )
 			{
-				float w = exp( -float( x * x + y * y ) / ( 2.0 * sigma * sigma ) );
-				sum += dest( fuv + vec2( x, y ) * stepUV ) * w;
-				wsum += w;
+				flipped = dest( fuv );
 			}
+			else
+			{
+				// 9x9 gaussian, taps spread across the blur radius.
+				vec2 stepUV = ( uBlur / 4.0 ) / destSize;
+				float sigma = 2.0;
+				vec4 sum    = vec4( 0.0 );
+				float wsum  = 0.0;
+				for( int y = -4; y <= 4; ++y )
+				{
+					for( int x = -4; x <= 4; ++x )
+					{
+						float w = exp( -float( x * x + y * y ) / ( 2.0 * sigma * sigma ) );
+						sum += dest( fuv + vec2( x, y ) * stepUV ) * w;
+						wsum += w;
+					}
+				}
+				flipped = sum / wsum;
+			}
+			flipped.rgb *= ( 1.0 - uDarken );
+			result = mix( result, flipped, key );
 		}
-		flipped = sum / wsum;
-	}
-	flipped.rgb *= ( 1.0 - uDarken );
 
-	vec4 result = mix( background, flipped, key );
-
-	// Top half (the lyric), moved down onto the bottom half. Only take pixels from the top half.
-	if( uShowLyric )
-	{
-		float lyricPx = pxFromTop - halfH - uLyricNudge;
-		if( lyricPx >= mid - halfH && lyricPx < mid )
+		// Top half (the lyric), moved down onto the bottom half. Only take pixels from the top half.
+		if( uShowLyric )
 		{
-			vec2 luv   = vec2( screenUV.x, 1.0 - lyricPx / srcSize.y );
-			vec4 lyric = src( luv );  // premultiplied
-			result     = lyric + result * ( 1.0 - lyric.a );
+			vec2 lp = vec2( p.x, p.y - halfH - uLyricNudge );
+			if( lp.y >= mid - halfH && lp.y < mid )
+			{
+				vec4 lyric = src( vec2( lp.x / srcSize.x, 1.0 - lp.y / srcSize.y ) );  // premultiplied
+				result     = lyric + result * ( 1.0 - lyric.a );
+			}
 		}
 	}
 
@@ -191,7 +230,9 @@ LyricFlip::LyricFlip()
 	// Resolume drives the first mixer parameter ("Opacity") as the blend amount.
 	AddParam( opacity = Param::Create( "Opacity", 1.0f ) );
 	AddParam( sourceHeight = ParamRange::Create( "Source Height", 0.0f, { 0.0f, 4320.0f } ) );
-	// Fine-tune on top of the automatic half-height drop. New name, so old "Lyric Offset" values don't carry over.
+	// Width (px) of the source as it sits in the layer's frame, like Source Height; 0 = the frame's width.
+	AddParam( sourceWidth = ParamRange::Create( "Source Width", 0.0f, { 0.0f, 16384.0f } ) );
+	// Position of the single window (when Advanced Output slices are off).
 	AddParam( positionY = ParamRange::Create( "Position Y", 0.0f, { -4320.0f, 4320.0f } ) );
 	AddParam( lyricNudge = ParamRange::Create( "Lyric Nudge", 0.0f, { -1080.0f, 1080.0f } ) );
 	AddParam( darken = ParamRange::Create( "Darken", 0.25f, { 0.0f, 1.0f } ) );
@@ -199,6 +240,20 @@ LyricFlip::LyricFlip()
 	AddParam( flipH = ParamBool::Create( "Flip Horizontal", true ) );
 	AddParam( flipV = ParamBool::Create( "Flip Vertical", false ) );
 	AddParam( showLyric = ParamBool::Create( "Show Lyric", true ) );
+	// Added in 2.1, after the 2.0 controls, so their indices don't move.
+	// Advanced Output slices (names are limited to 16 characters).
+	AddParam( aoOn = ParamBool::Create( "Use AO Slices", false ) );
+	AddParam( aoMerge = ParamBool::Create( "Merge Touching", true ) );
+	// Slots: each picks slices by name and has its own size and position. An empty match turns the slot off.
+	for( int i = 0; i < 8; ++i )
+	{
+		std::string n = "AO " + std::to_string( i + 1 ) + " ";
+		AddParam( aoSlots[ i ].match = ParamText::create( n + "Match", "" ) );
+		AddParam( aoSlots[ i ].size = ParamRange::Create( n + "Size %", 100.0f, { 0.0f, 400.0f } ) );
+		AddParam( aoSlots[ i ].posY = ParamRange::Create( n + "Pos Y %", 0.0f, { -100.0f, 100.0f } ) );
+	}
+	// How each window is scaled into its region (before the slot's Size %).
+	AddParam( aoFit = ParamOption::Create( "AO Fit", { { "Pixel Perfect", 0.0f }, { "Max Width", 1.0f } }, 0 ) );
 }
 
 FFResult LyricFlip::InitGL( const FFGLViewportStruct* vp )
@@ -238,7 +293,55 @@ FFResult LyricFlip::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	// Display names have spaces, so uniforms are set explicitly instead of via SendParams().
 	lfShader.Set( "uOpacity", opacity->GetValue() );
 	lfShader.Set( "uSourceHeight", sourceHeight->GetValue() );
-	lfShader.Set( "uPositionY", positionY->GetValue() );
+
+	// Slices, in source-frame px. Mirrors the shader's split: the window is halfH tall and the frame wide.
+	const float srcW = (float)pGL->inputTextures[ 1 ]->Width, srcH = (float)pGL->inputTextures[ 1 ]->Height;
+	const float sh   = sourceHeight->GetValue();
+	const float halfH = 0.5f * ( sh >= 1.0f ? std::min( sh, srcH ) : srcH );
+	const float mid   = 0.5f * srcH;
+	std::vector< float > xf, clip;
+	auto addSlice = [ & ]( float cx, float cy, float scale, float x0, float y0, float x1, float y1 ) {
+		if( (int)xf.size() / 4 >= kMaxSlices || scale <= 0.0f )
+			return;
+		xf.insert( xf.end(), { cx, cy, scale, 0.0f } );
+		clip.insert( clip.end(), { x0, y0, x1, y1 } );
+	};
+
+	if( aoOn->GetValue() > 0.5f )
+	{
+		// Slice rects are in composition px; the layer frame is normally the composition, but scale just in case.
+		const float fx = srcW / std::max( 1.0f, (float)pGL->inputTextures[ 0 ]->Width );
+		const float fy = srcH / std::max( 1.0f, (float)pGL->inputTextures[ 0 ]->Height );
+		const auto& slices = aoWatcher.Slices();
+		const float sw = sourceWidth->GetValue();
+		const float srcContentW = sw >= 1.0f ? std::min( sw, srcW ) : srcW;
+		for( const AoSlot& slot : aoSlots )
+		for( const auto& r : lyricflip::SelectRegions( slices, slot.match->text, aoMerge->GetValue() > 0.5f ) )
+		{
+			float x0 = r.x0 * fx, y0 = r.y0 * fy, x1 = r.x1 * fx, y1 = r.y1 * fy;
+			float rw = x1 - x0, rh = y1 - y0;
+			// Max Width: the largest scale at which the window (srcContentW wide, halfH tall) fits the region.
+			// Pixel Perfect: 1:1, unless that doesn't fit. Then the slot's Size %.
+			float fit = std::min( rw / srcContentW, rh / halfH );
+			if( aoFit->GetValue() < 0.5f )
+				fit = std::min( fit, 1.0f );
+			float scale = fit * slot.size->GetValue() / 100.0f;
+			float winH  = halfH * scale;
+			float cy    = 0.5f * ( y0 + y1 ) - slot.posY->GetValue() / 100.0f * 0.5f * ( rh - winH );
+			addSlice( 0.5f * ( x0 + x1 ), cy, scale, x0, y0, x1, y1 );
+		}
+	}
+	else
+	{
+		addSlice( 0.5f * srcW, mid - positionY->GetValue(), 1.0f, 0.0f, 0.0f, srcW, srcH );
+	}
+	const GLint count = (GLint)( xf.size() / 4 );
+	lfShader.Set( "uSliceCount", (int)count );
+	if( count > 0 )
+	{
+		glUniform4fv( glGetUniformLocation( lfShader.GetGLID(), "uSliceXf" ), count, xf.data() );
+		glUniform4fv( glGetUniformLocation( lfShader.GetGLID(), "uSliceClip" ), count, clip.data() );
+	}
 	lfShader.Set( "uLyricNudge", lyricNudge->GetValue() );
 	lfShader.Set( "uDarken", darken->GetValue() );
 	lfShader.Set( "uBlur", blur->GetValue() );
