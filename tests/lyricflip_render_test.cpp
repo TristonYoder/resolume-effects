@@ -4,7 +4,9 @@
 // Usage: lyricflip_render_test <path to LyricFlip.bundle/Contents/MacOS/LyricFlip>
 //
 // Copyright (C) 2026 Triston Yoder; 7 & Co. - AGPL-3.0-or-later
-#define GL_SILENCE_DEPRECATION
+#ifndef GL_SILENCE_DEPRECATION
+#	define GL_SILENCE_DEPRECATION
+#endif
 #include <OpenGL/OpenGL.h>
 #include <OpenGL/gl3.h>
 #include <dlfcn.h>
@@ -13,6 +15,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <unistd.h>
 #include <vector>
 
 typedef union { uint32_t UIntValue; void* PointerValue; } FFMixed;
@@ -24,10 +27,72 @@ struct SetParam { uint32_t idx; FFMixed val; };
 
 enum : uint32_t { FF_INITIALISE_V2 = 34, FF_GET_NUM_PARAMETERS = 4, FF_GET_PARAMETER_NAME = 5, FF_SET_PARAMETER = 8,
 	FF_PROCESS_OPENGL = 17, FF_INSTANTIATE_GL = 18, FF_DEINSTANTIATE_GL = 19 };
-enum { P_OPACITY, P_SOURCE_HEIGHT, P_POSITION_Y, P_LYRIC_NUDGE, P_DARKEN, P_BLUR, P_FLIP_H, P_FLIP_V, P_SHOW_LYRIC };
+enum { P_OPACITY, P_SOURCE_HEIGHT, P_SOURCE_WIDTH, P_POSITION_Y, P_LYRIC_NUDGE, P_DARKEN, P_BLUR, P_FLIP_H, P_FLIP_V, P_SHOW_LYRIC,
+	P_AO_ON, P_AO_MERGE, P_AO_SLOTS };
+// Each Advanced Output slot has Match, Size %, Pos Y %.
+static uint32_t aoMatch( int slot ) { return P_AO_SLOTS + slot * 3; }
+static uint32_t aoSize( int slot ) { return P_AO_SLOTS + slot * 3 + 1; }
+static uint32_t aoPosY( int slot ) { return P_AO_SLOTS + slot * 3 + 2; }
+static const uint32_t P_AO_FIT = P_AO_SLOTS + 24;
 
 static const int W = 192, H = 108;
 static int failures = 0;
+
+// A small Advanced Output setup for the 192x108 test frame. IMAG L1 and L2 touch; "Off" is disabled.
+static const char kAdvancedOutput[] = R"(<?xml version="1.0" encoding="utf-8"?>
+<ScreenSetup name="ScreenSetup">
+	<screens>
+		<Screen name="Wall" uniqueId="1">
+			<layers>
+				<Slice uniqueId="2">
+					<Params name="Common">
+						<Param name="Name" T="STRING" default="Layer" value="IMAG L1"/>
+						<Param name="Enabled" T="BOOL" default="1" value="1"/>
+					</Params>
+					<InputRect orientation="0"><v x="0" y="0"/><v x="48" y="0"/><v x="48" y="54"/><v x="0" y="54"/></InputRect>
+					<OutputRect orientation="0"><v x="0" y="0"/><v x="999" y="0"/><v x="999" y="999"/><v x="0" y="999"/></OutputRect>
+				</Slice>
+				<Slice uniqueId="3">
+					<Params name="Common">
+						<Param name="Name" T="STRING" default="Layer" value="IMAG L2"/>
+						<Param name="Enabled" T="BOOL" default="1" value="1"/>
+					</Params>
+					<InputRect orientation="0"><v x="48" y="0"/><v x="64" y="0"/><v x="64" y="54"/><v x="48" y="54"/></InputRect>
+				</Slice>
+				<Slice uniqueId="4">
+					<Params name="Common">
+						<Param name="Name" T="STRING" default="Layer" value="Off"/>
+						<Param name="Enabled" T="BOOL" default="1" value="0"/>
+					</Params>
+					<InputRect orientation="0"><v x="0" y="60"/><v x="40" y="60"/><v x="40" y="108"/><v x="0" y="108"/></InputRect>
+				</Slice>
+			</layers>
+		</Screen>
+		<Screen name="Side &amp; Stage" uniqueId="5">
+			<layers>
+				<Slice uniqueId="6">
+					<Params name="Common">
+						<Param name="Name" T="STRING" default="Layer" value="Center"/>
+						<Param name="Enabled" T="BOOL" default="1" value="1"/>
+					</Params>
+					<InputRect orientation="0"><v x="100" y="60"/><v x="192" y="60"/><v x="192" y="108"/><v x="100" y="108"/></InputRect>
+				</Slice>
+			</layers>
+		</Screen>
+		<Screen name="Broadcast" uniqueId="7">
+			<layers>
+				<Slice uniqueId="8">
+					<Params name="Common">
+						<Param name="Name" T="STRING" default="Layer" value="Broadcast Center"/>
+						<Param name="Enabled" T="BOOL" default="1" value="1"/>
+					</Params>
+					<InputRect orientation="0"><v x="70" y="60"/><v x="98" y="60"/><v x="98" y="108"/><v x="70" y="108"/></InputRect>
+				</Slice>
+			</layers>
+		</Screen>
+	</screens>
+</ScreenSetup>
+)";
 
 static GLuint makeTex( const std::vector< uint8_t >* px )
 {
@@ -45,6 +110,12 @@ int main( int argc, char** argv )
 {
 	setvbuf( stdout, nullptr, _IONBF, 0 );
 	if( argc < 2 ) { printf( "usage: %s <plugin binary>\n", argv[ 0 ] ); return 2; }
+
+	char aoPath[] = "/tmp/lyricflip_ao_XXXXXX";
+	int aoFd      = mkstemp( aoPath );
+	if( aoFd < 0 || write( aoFd, kAdvancedOutput, sizeof( kAdvancedOutput ) - 1 ) < 0 ) { printf( "can't write %s\n", aoPath ); return 2; }
+	close( aoFd );
+	setenv( "LYRICFLIP_AO_FILE", aoPath, 1 );
 
 	CGLPixelFormatAttribute attrs[] = { kCGLPFAOpenGLProfile, (CGLPixelFormatAttribute)kCGLOGLPVersion_3_2_Core, (CGLPixelFormatAttribute)0 };
 	CGLPixelFormatObj pf; GLint npf;
@@ -173,6 +244,107 @@ int main( int argc, char** argv )
 	expect( o, "moved down: lyric 10 px lower", 67, 90, 255, 255, 255 );
 	expect( o, "moved down: key reaches row 78", 78, 20, 191, 0, 0 );
 	expect( o, "moved down: old key top passes", 57, 20, 255, 0, 0 );
+
+	setf( P_POSITION_Y, 0.f );  // single window centred: key rows 46-59, lyric rows 46-49
+
+	printf( "-- Advanced Output slices (flip on)\n" );
+	auto sett = [ & ]( uint32_t i, const char* v ) { SetParam sp{ i, {} }; sp.val.PointerValue = (void*)v; FFMixed a; a.PointerValue = &sp; pm( FF_SET_PARAMETER, a, inst ); };
+	setf( P_FLIP_H, 1.f );
+	setf( P_AO_ON, 1.f ); sett( aoMatch( 0 ), "IMAG L1, IMAG L2" );
+	// IMAG L1 + L2 merge into (0,0)-(64,54): scale 64/192, window centred at (32, 27).
+	o = render();
+	expect( o, "AO merged: lyric in region", 25, 30, 255, 255, 255 );
+	expect( o, "AO merged: key mirrored in region", 28, 10, 191, 0, 0 );
+	expect( o, "AO merged: key right edge", 26, 55, 191, 0, 0 );
+	expect( o, "AO: single window not drawn", 47, 90, 255, 0, 0 );
+	expect( o, "AO: outside region passes", 28, 70, 255, 0, 0 );
+	expect( o, "AO: below window passes", 40, 10, 255, 0, 0 );
+
+	setf( P_AO_MERGE, 0.f );  // IMAG L2 alone: (48,0)-(64,54), scale 16/192, centred at (56, 27)
+	o = render();
+	expect( o, "AO unmerged: L2 has its own lyric", 26, 55, 255, 255, 255 );
+	setf( P_AO_MERGE, 1.f );
+
+	setf( aoPosY( 0 ), 100.f );  // flush with the region's top: window centre y 3.33
+	o = render();
+	expect( o, "AO Pos Y 100: lyric at top", 1, 30, 255, 255, 255 );
+	expect( o, "AO Pos Y 100: old spot passes", 25, 30, 255, 0, 0 );
+	setf( aoPosY( 0 ), 0.f );
+
+	setf( aoSize( 0 ), 50.f );  // half size: scale 1/6, key rows 25.7-28, x 18-46
+	o = render();
+	expect( o, "AO size 50%: key still centred", 27, 20, 191, 0, 0 );
+	expect( o, "AO size 50%: key is narrower", 27, 5, 255, 0, 0 );
+	expect( o, "AO size 50%: key is shorter", 28, 10, 255, 0, 0 );
+	setf( aoSize( 0 ), 100.f );
+
+	sett( aoMatch( 0 ), "Center" );  // (100,60)-(192,108), scale 92/192, centre (146, 84)
+	o = render();
+	expect( o, "AO name: Center lyric", 81, 146, 255, 255, 255 );
+	expect( o, "AO name: IMAG not drawn", 25, 30, 255, 0, 0 );
+	expect( o, "AO name: not Broadcast Center", 83, 84, 255, 0, 0 );
+
+	sett( aoMatch( 0 ), "imag l1, IMAG L2, center" );  // several names, any case
+	o = render();
+	expect( o, "AO name list: IMAG", 25, 30, 255, 255, 255 );
+	expect( o, "AO name list: Center", 81, 146, 255, 255, 255 );
+
+	sett( aoMatch( 0 ), "\"Broadcast Center\"" );  // quotes are ignored; (70,60)-(98,108), scale 28/192
+	o = render();
+	expect( o, "AO quoted name: Broadcast Center", 83, 84, 191, 0, 0 );
+	expect( o, "AO quoted name: not Center", 81, 146, 0, 255, 0 );
+
+	sett( aoMatch( 0 ), "imag" );  // partial names match nothing
+	o = render();
+	expect( o, "AO partial name misses", 25, 30, 255, 0, 0 );
+	sett( aoMatch( 0 ), "Wall" );  // nor do screen names
+	o = render();
+	expect( o, "AO screen name misses", 25, 30, 255, 0, 0 );
+
+	sett( aoMatch( 0 ), "*" );
+	o = render();
+	expect( o, "AO *: IMAG", 25, 30, 255, 255, 255 );
+	expect( o, "AO *: Center", 81, 146, 255, 255, 255 );
+
+	sett( aoMatch( 0 ), "" );
+	o = render();
+	expect( o, "AO empty match: nothing", 25, 30, 255, 0, 0 );
+
+	printf( "-- Advanced Output slots, each with its own settings\n" );
+	// Slot 1: IMAG at 100%, centred. Slot 2: Center pushed to the top of its region (window centre y 64.8).
+	sett( aoMatch( 0 ), "IMAG L1, IMAG L2" );
+	sett( aoMatch( 1 ), "Center" ); setf( aoPosY( 1 ), 100.f );
+	o = render();
+	expect( o, "slot 1: IMAG centred", 25, 30, 255, 255, 255 );
+	expect( o, "slot 2: Center at top", 61, 146, 255, 255, 255 );
+	expect( o, "slot 2: old centre spot passes", 81, 146, 0, 255, 0 );
+	setf( aoSize( 0 ), 50.f );
+	o = render();
+	expect( o, "slot 1 size doesn't touch slot 2", 61, 146, 255, 255, 255 );
+	expect( o, "slot 1 smaller", 28, 10, 255, 0, 0 );
+	setf( aoSize( 0 ), 100.f ); sett( aoMatch( 1 ), "" ); setf( aoPosY( 1 ), 0.f );
+
+	printf( "-- AO Fit with Source Width 48 (Center: (100,60)-(192,108), centre (146, 84))\n" );
+	sett( aoMatch( 0 ), "Center" ); setf( P_SOURCE_WIDTH, 48.f );
+	o = render();  // Pixel Perfect: 1:1, lyric rows 76-80, key rows 76-90
+	expect( o, "Pixel Perfect: lyric 1:1", 77, 146, 255, 255, 255 );
+	expect( o, "Pixel Perfect: below key passes", 93, 146, 0, 255, 0 );
+	setf( P_AO_FIT, 1.f );  // Max Width: 92/48 = 1.92x, key rows 68.6-95.5
+	o = render();
+	expect( o, "Max Width: key scaled up", 93, 146, 0, 191, 0 );
+	setf( P_SOURCE_WIDTH, 184.f ); setf( P_AO_FIT, 0.f );  // wider than the region: Pixel Perfect shrinks to 0.5x
+	o = render();  // lyric rows 80-82, key rows 80-87
+	expect( o, "Pixel Perfect shrinks: lyric", 80, 146, 255, 255, 255 );
+	expect( o, "Pixel Perfect shrinks: 1:1 spot passes", 77, 146, 0, 255, 0 );
+	setf( P_SOURCE_WIDTH, 0.f );
+
+	sett( aoMatch( 0 ), "Off" );  // a disabled slice is used too: (0,60)-(40,108), scale 40/192, centre (20, 84)
+	o = render();
+	expect( o, "AO disabled slice is drawn", 83, 20, 191, 0, 0 );
+
+	setf( P_AO_ON, 0.f ); sett( aoMatch( 0 ), "" ); setf( P_FLIP_H, 0.f );
+	o = render();
+	expect( o, "AO off: single window back", 47, 90, 255, 255, 255 );
 	setf( P_POSITION_Y, -27.f );
 
 	setf( P_SOURCE_HEIGHT, 0.f );  // full frame: drop would be 54 px, out of the key
@@ -185,6 +357,7 @@ int main( int argc, char** argv )
 	expect( o, "opacity 0 shows plain background", 57, 20, 255, 0, 0 );
 
 	pm( FF_DEINSTANTIATE_GL, none, inst );
+	unlink( aoPath );
 	printf( failures ? "\n%d check(s) FAILED\n" : "\nall checks passed\n", failures );
 	return failures ? 1 : 0;
 }

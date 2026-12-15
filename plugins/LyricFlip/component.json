@@ -3,5 +3,5 @@
   "name": "Lyric Flip",
   "kind": "ffgl",
   "category": "Blend modes",
-  "description": "Blend mode: top half of a lyric source is the lyric, bottom half the key: a frosted, mirrored window with the lyric dropped into it."
+  "description": "Blend mode: top half of a lyric source is the lyric, bottom half the key: a frosted, mirrored window with the lyric dropped into it, optionally in Advanced Output slices, each with its own size and position."
 }
